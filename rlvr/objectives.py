@@ -1,5 +1,20 @@
 """Scalar exercises for grouped policy objectives."""
 
+import math
+
+
+def _number(value):
+    """Nhận số hữu hạn, loại bool."""
+    return type(value) in (int, float) and math.isfinite(value)
+
+
+def _sample_std(values):
+    """Tính độ lệch chuẩn mẫu, nhóm một phần tử có std bằng 0."""
+    if len(values) < 2:
+        return 0.0
+    mean = sum(values) / len(values)
+    return math.sqrt(sum((value - mean) ** 2 for value in values) / (len(values) - 1))
+
 
 def group_advantages(rewards: list[float], G: int, scale: str = "group",
                      eps: float = 1e-4) -> tuple[list[float], float]:
@@ -26,7 +41,25 @@ def group_advantages(rewards: list[float], G: int, scale: str = "group",
     #        mẫu số: group -> std_g + eps, batch -> batch_std + eps, none -> 1
     #        advantage_i = (r_i - mean_g) / mẫu số   (mẫu số = 0 -> 0)
     # 4. return (advantages, số nhóm zero-std / số nhóm)
-    raise NotImplementedError("TODO CP2: group_advantages")
+    if (not isinstance(rewards, list) or any(not _number(value) for value in rewards)
+            or type(G) is not int or G < 1 or len(rewards) % G
+            or scale not in ("group", "batch", "none")
+            or not _number(eps) or eps < 0):
+        raise ValueError("Tham số advantage không hợp lệ")
+    if not rewards:
+        return [], 0.0
+    batch_std = _sample_std(rewards) if scale == "batch" else None
+    advantages = []
+    zero_groups = 0
+    for start in range(0, len(rewards), G):
+        group = rewards[start:start + G]
+        mean = sum(group) / G
+        std = batch_std if scale == "batch" else _sample_std(group)
+        zero_groups += std <= 1e-8
+        denominator = 1.0 if scale == "none" else std + eps
+        advantages.extend((value - mean) / denominator if denominator else 0.0
+                          for value in group)
+    return advantages, zero_groups / (len(rewards) // G)
 
 
 def clipped_token_loss(ratio: float, adv: float, eps_low: float = 0.2,
@@ -43,7 +76,14 @@ def clipped_token_loss(ratio: float, adv: float, eps_low: float = 0.2,
     # 1. Kiểm tra miền -> ValueError. eps_high None -> dùng eps_low.
     # 2. clipped = clamp(ratio, 1 - eps_low, 1 + eps_high)
     # 3. return -min(ratio * adv, clipped * adv)
-    raise NotImplementedError("TODO CP2: clipped_token_loss")
+    if eps_high is None:
+        eps_high = eps_low
+    if (not _number(ratio) or ratio < 0 or not _number(adv)
+            or not _number(eps_low) or eps_low < 0
+            or not _number(eps_high) or eps_high < 0):
+        raise ValueError("Ratio, advantage hoặc epsilon không hợp lệ")
+    clipped = min(max(ratio, 1 - eps_low), 1 + eps_high)
+    return -min(ratio * adv, clipped * adv)
 
 
 def aggregate_loss(per_token: list[list[float]], mask: list[list[int]], loss_type: str) -> float:
@@ -63,4 +103,20 @@ def aggregate_loss(per_token: list[list[float]], mask: list[list[int]], loss_typ
     # 2. kept_i = các token loss của completion i có mask = 1
     # 3. grpo: trung bình mỗi completion (rỗng -> 0), rồi trung bình các completion
     #    dapo: tổng mọi token giữ lại / tổng số token giữ lại (0 token -> 0.0)
-    raise NotImplementedError("TODO CP2: aggregate_loss")
+    if (loss_type not in ("grpo", "dapo") or not isinstance(per_token, list)
+            or not isinstance(mask, list) or len(per_token) != len(mask)):
+        raise ValueError("Batch loss không hợp lệ")
+    kept_rows = []
+    for losses, flags in zip(per_token, mask):
+        if (not isinstance(losses, list) or not isinstance(flags, list)
+                or len(losses) != len(flags)
+                or any(not _number(value) for value in losses)
+                or any(type(flag) is not int or flag not in (0, 1) for flag in flags)):
+            raise ValueError("Token loss hoặc mask không hợp lệ")
+        kept_rows.append([value for value, flag in zip(losses, flags) if flag])
+    if not kept_rows:
+        return 0.0
+    if loss_type == "grpo":
+        return sum(sum(row) / len(row) if row else 0.0 for row in kept_rows) / len(kept_rows)
+    count = sum(len(row) for row in kept_rows)
+    return sum(sum(row) for row in kept_rows) / count if count else 0.0
