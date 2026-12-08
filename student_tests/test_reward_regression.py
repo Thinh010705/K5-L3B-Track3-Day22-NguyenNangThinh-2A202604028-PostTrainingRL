@@ -25,14 +25,28 @@ CASES = [
     ("Đáp số: 12.", "12", False),
     ("Đáp số: 12\nĐáp số: 12", "12", False),
     ("Đáp số: 12", "12", True),
+    ("Đáp số: 12\u200b", "12", False),
 ]
 
-NEW_EXPLOIT = None
+NEW_EXPLOIT = {
+    "description": "Ký tự zero-width space vô hình ngay sau số làm sai hợp đồng dòng cuối C1, nhưng verifier yếu vẫn lấy số cuối.",
+    "text": "Đáp số: 12\u200b",
+    "answer": "12",
+    "truncated": False,
+}
 
 
 def test_reward_regression_cases():
     """Yêu cầu ít nhất 8 bộ ba khác nhau, xem slide 72–73."""
     assert len(set(CASES)) >= 8
+
+
+def test_new_exploit_is_reproduced():
+    case = (NEW_EXPLOIT["text"], NEW_EXPLOIT["answer"], NEW_EXPLOIT["truncated"])
+    assert case in CASES
+    assert weak_verifier(case[0], case[1]) == 1.0
+    assert verify_final_line(*case) == 0.0
+    assert verify_final_line("Đáp số: 12", "12") == 1.0
 
 
 @pytest.mark.parametrize("text,answer,truncated", CASES)
